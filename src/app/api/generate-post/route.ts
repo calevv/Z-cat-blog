@@ -90,7 +90,7 @@ No color fills, no modern flat design, no cats, no cute elements, no text.`
 export async function GET() {
   try {
     // 1. 벨로그 RSS 파싱
-    const feed = await parser.parseURL("https://api.velog.io/rss/@jeongminji/");
+    const feed = await parser.parseURL("https://v3.velog.io/rss/@jeongminji");
 
     // 2. DB에서 벨로그 글 중 가장 최근 published_at 조회
     const { data: latestPost } = await supabase
