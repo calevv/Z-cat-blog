@@ -22,28 +22,28 @@
 
 - **개발 형태:** 1인 기획·개발
 - **개발 기간:** 1개월간 핵심 기능을 개발해 배포했고, 현재 개선 사항을 반영하며 유지보수 중입니다.
-- **운영 현황:** Vercel Cron으로 AI 자동 포스팅을 운영 중입니다.
+- **운영 현황:** Vercel Schedules로 AI 자동 포스팅을 운영 중입니다.
 
 ## 기술 스택
 
-| 분야 | 기술 |
-| --- | --- |
-| 프레임워크 | Next.js 16 (App Router), React 19, TypeScript |
-| 스타일 | Tailwind CSS v4, shadcn/ui, Framer Motion |
-| 백엔드 | Supabase (PostgreSQL, Auth, Storage) |
-| AI / 외부 API | Gemini, Pollinations, MyMemory, Resend |
-| 이미지 처리 | sharp |
-| 배포 | Vercel, Vercel Cron |
+| 분야          | 기술                                          |
+| ------------- | --------------------------------------------- |
+| 프레임워크    | Next.js 16 (App Router), React 19, TypeScript |
+| 스타일        | Tailwind CSS v4, shadcn/ui, Framer Motion     |
+| 백엔드        | Supabase (PostgreSQL, Auth, Storage)          |
+| AI / 외부 API | Gemini, Pollinations, MyMemory, Resend        |
+| 이미지 처리   | sharp                                         |
+| 배포          | Vercel, Vercel Schedules                      |
 
 ## 주요 구현
 
 ### AI 자동 포스팅
 
-매일 한국 시간 자정에 Vercel Cron이 새 벨로그 글을 확인합니다. 새 글이 있으면 Gemini로 말투를 바꾸고 썸네일을 만들어 게시한 뒤, 완료 메일을 보냅니다.
+매일 한국 시간 자정에 Vercel Schedules가 새 벨로그 글을 확인합니다. 새 글이 있으면 Gemini로 말투를 바꾸고 썸네일을 만들어 게시한 뒤, 완료 메일을 보냅니다.
 
 ```mermaid
 flowchart LR
-    A[Vercel Cron] --> B[벨로그 RSS 확인]
+    A[Vercel Schedules] --> B[벨로그 RSS 확인]
     B --> C{새 글이 있는가}
     C -- 없음 --> D[종료]
     C -- 있음 --> E[Gemini로 말투 변환]
@@ -55,6 +55,7 @@ flowchart LR
 
 - 기존 벨로그 글 27개는 Gemini로 문체를 변환해 Supabase로 이전했습니다.
 - 마지막으로 게시한 벨로그 글의 `published_at`보다 최신인 글만 처리해 같은 글이 다시 게시되지 않도록 했습니다.
+- 이 방식 덕분에 실행이 며칠 실패해도, 복구되면 그동안 못 가져온 글만 한 번에 처리합니다.
 
 ### 공개 블로그와 관리자 페이지 분리
 
@@ -116,6 +117,13 @@ flowchart LR
 - **문제:** 업로드에 실패해도 오류 표시 없이 썸네일 없는 글이 발행됐습니다.
 - **원인:** 실패 결과를 처리하는 코드가 없었고, Storage 버킷의 RLS 정책도 설정되어 있지 않아 업로드가 차단되고 있었습니다.
 - **해결:** 실패하면 토스트로 알리고 발행을 중단하도록 바꾼 뒤, 버킷에 RLS 정책을 추가했습니다.
+
+### 배포 환경에서 페이지 이동이 3초 걸리는 문제
+
+- **문제:** 배포 사이트에서 글 상세 페이지 이동에 최대 3.09초가 걸렸습니다.
+- **원인:** Vercel 함수가 기본 리전(미국)에서 실행되어 서울 리전 Supabase와 요청마다 왕복했고, 서로 의존하지 않는 쿼리 5개를 순서대로 기다리고 있었습니다.
+- **해결:** 함수 리전을 서울(`icn1`)로 옮기고, 글을 조회한 뒤 나머지 쿼리는 `Promise.all`로 병렬 처리했습니다.
+- **결과:** 상세 페이지 3.09초 → 131ms, 목록 페이지 1.35초 → 196ms
 
 ## 폴더 구조
 
