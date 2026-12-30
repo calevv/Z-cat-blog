@@ -51,12 +51,29 @@ export async function savePost(form: PostForm) {
   // 수정 vs 새 글
   if (form.id) {
     // 수정 (UPDATE)
+    // 썸네일이 바뀌는 경우에만 DB에서 현재 값 조회 (클라이언트 값 대신 DB 기준)
+    let oldCover: string | null = null;
+    if (form.cover_image !== undefined) {
+      const { data: current } = await supabase
+        .from("posts")
+        .select("cover_image")
+        .eq("id", form.id)
+        .single();
+      oldCover = current?.cover_image ?? null;
+    }
+
     const { error } = await supabase
       .from("posts")
       .update(payload)
       .eq("id", form.id);
 
     if (error) return { success: false, message: "저장 실패. 집사 탓이다." };
+
+    // DB 저장 성공 후에만 기존 파일 삭제 (실패 시 글이 지워진 파일을 가리키는 것 방지)
+    if (oldCover && oldCover !== form.cover_image) {
+      await deleteCoverFile(supabase, oldCover);
+    }
+
     revalidatePath("/");
     revalidatePath("/diary");
     revalidatePath(`/diary/${form.slug}`);
@@ -145,25 +162,14 @@ export async function permanentDeletePost(id: string) {
 
   if (error) return { success: false, message: "영구삭제 실패" };
 
-  // 3. Storage 이미지 삭제 (cover_image가 있고 Supabase Storage URL인 경우만)
-  if (post?.cover_image?.includes("supabase")) {
-    const fileName = post.cover_image.split("/").pop();
-    if (fileName) {
-      const { error: storageError } = await supabase.storage
-        .from("covers")
-        .remove([fileName]);
-      if (storageError) {
-        console.error("[permanentDeletePost] Storage 삭제 실패:", storageError);
-        // 글 삭제는 성공했으니 에러 반환 안 함
-      }
-    }
-  }
+  // 3. Storage 이미지 삭제 (DB 삭제 성공 후, 실패해도 글 삭제는 성공 처리)
+  await deleteCoverFile(supabase, post?.cover_image);
 
   revalidatePath("/admin/trash");
   return { success: true, message: "영구삭제됐다." };
 }
 
-export async function uploadCoverImage(formData: FormData, oldImageUrl?: string) {
+export async function uploadCoverImage(formData: FormData) {
   const file = formData.get("image") as File;
 
   const arrayBuffer = await file.arrayBuffer();
@@ -188,18 +194,23 @@ export async function uploadCoverImage(formData: FormData, oldImageUrl?: string)
     data: { publicUrl },
   } = supabase.storage.from("covers").getPublicUrl(fileName);
 
-  // 새 이미지 업로드 성공 후 기존 고아 파일 삭제
-  if (oldImageUrl?.includes("supabase")) {
-    const oldFileName = oldImageUrl.split("/").pop();
-    if (oldFileName) {
-      const { error: storageError } = await supabase.storage
-        .from("covers")
-        .remove([oldFileName]);
-      if (storageError) {
-        console.error("[uploadCoverImage] 기존 이미지 삭제 실패:", storageError);
-      }
-    }
-  }
-
   return { success: true, url: publicUrl };
+}
+
+// Storage 썸네일 삭제 (내부용 — export 안 함 = 서버 액션으로 노출 안 됨)
+// RLS에 막히면 error 없이 빈 배열이 오므로 data 길이까지 확인
+async function deleteCoverFile(
+  supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
+  url: string | null | undefined
+) {
+  if (!url?.includes("supabase")) return;
+  const fileName = url.split("/").pop();
+  if (!fileName) return;
+
+  const { data, error } = await supabase.storage
+    .from("covers")
+    .remove([fileName]);
+  if (error || !data?.length) {
+    console.error("[deleteCoverFile] Storage 삭제 실패:", fileName, error);
+  }
 }
